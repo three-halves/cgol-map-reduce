@@ -2,6 +2,7 @@ from pyspark.sql import SparkSession
 import shutil
 
 BOARD_SIZE = (32, 32)
+SIM_STEP_COUNT: int = 8
 # moore neighborhood
 NEIGBORHOOD_OFFSETS = [
     (0, 1),
@@ -60,24 +61,29 @@ if __name__ == "__main__":
     cells_dict = cells_from_board_text(initial_board_text.read())
     initial_board_text.close()
 
-    rdd = sc.parallelize(cells_dict)
+    # MapReduce for each step of the sim
+    for i in range(SIM_STEP_COUNT):  
+        rdd = sc.parallelize(cells_dict)
+        # == MAPPER ==
+        # Map each cell coordinate to ((cell coord, cell state), state of a neighbor cell)
+        rdd = rdd.flatMap(lambda c: 
+                    list(map(lambda o: 
+                        ((c, get_cell_value(c[0], c[1], cells_dict)), 
+                        get_cell_value(c[0] + o[0], c[1] + o[1], cells_dict)), NEIGBORHOOD_OFFSETS))
+                    )
+        
+        # == REDUCER ==
+        # Group by the key (cell coordinate, cell state) with a list of all neigbor states as the value
+        # state represented as true and false, which int cast to 1 and 0
+        # emit (cell coordinate, cell state), alive neigbor count))
+        rdd = rdd.reduceByKey(lambda a, b: int(a) + int(b))
+        
+        # emit (cell coordinate, cell state) based on game rules
+        rdd = rdd.map(lambda c: (c[0][0], do_game_rules(c[0][1], c[1])))
 
-    # == MAPPER ==
-    # Map each cell coordinate to ((cell coord, cell state), state of a neighbor cell)
-    rdd = rdd.flatMap(lambda c: 
-                list(map(lambda o: 
-                    ((c, get_cell_value(c[0], c[1], cells_dict)), 
-                    get_cell_value(c[0] + o[0], c[1] + o[1], cells_dict)), NEIGBORHOOD_OFFSETS))
-                )
-    
-    # == REDUCER ==
-    # Group by the key (cell coordinate, cell state) with a list of all neigbor states as the value
-    # state represented as true and false, which int cast to 1 and 0
-    # emit (cell coordinate, cell state), alive neigbor count))
-    rdd = rdd.reduceByKey(lambda a, b: int(a) + int(b))
-    
-    # emit (cell coordinate, cell state) based on game rules
-    rdd = rdd.map(lambda c: (c[0][0], do_game_rules(c[0][1], c[1])))
+        # re-collect as dictionary for the next step, 
+        # so mapper can do neighbor lookups 
+        cells_dict = rdd.collectAsMap()
 
     # save the counts to output
     rdd.saveAsTextFile("cgol.output")
