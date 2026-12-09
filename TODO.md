@@ -1,0 +1,4 @@
+- Define a standard for translating the game state to text for input and output
+- Implement CGOL logic in mapper
+- Implement CGOL logic in reducer
+- Define how to stress test (one step of game on large board or many steps)
